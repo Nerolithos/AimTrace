@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AimTrace · 瞄准行为复核</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="mark" aria-hidden="true"></span>AimTrace</div>
+    <nav aria-label="工作台">
+      <button id="review-tab" aria-controls="review-view" aria-pressed="true">案件复核</button>
+      <button id="human-tab" aria-controls="human-view" aria-pressed="false">亲手瞄准</button>
+      <button id="eval-tab" aria-controls="eval-view" aria-pressed="false">检测评估</button>
+    </nav>
+    <span class="source" id="source">加载数据中</span>
+  </header>
+  <main>
+    <div id="error" role="alert" hidden></div>
+    <section id="review-view" aria-labelledby="review-title">
+      <div class="intro review-intro">
+        <div><h1 id="review-title">案件回放</h1><p class="subtitle">先看玩家怎么转动视角，再对照整场标签和模型判断。</p></div>
+        <div class="review-actions">
+          <button type="button" id="show-comparison" class="control" hidden>对照正常与作弊场次</button>
+          <label class="field model-field">检测模型 <select id="model" disabled><option value="geometry">运动 + 几何</option><option value="motion">五通道运动</option></select></label>
+        </div>
+      </div>
+      <p id="demo-context" class="context-note" hidden>当前为合成回归用例。实录版需要导入 XGuardian CS2 数据。<a href="https://xguardian-anti-cheat.github.io/" target="_blank" rel="noopener noreferrer">作者案例</a></p>
+      <div id="quick-cases" class="quick-cases" aria-label="一键对照案例"></div>
+      <div class="workspace">
+        <aside class="panel queue">
+          <div class="panel-head"><h2>测试案件</h2><span class="muted small" id="case-count">—</span></div>
+          <p class="queue-explanation small muted">按当前模型的复核排序分排列</p>
+          <div id="queue-list" class="queue-list" aria-label="测试案件"></div>
+        </aside>
+        <div class="replay-column">
+          <section class="panel replay">
+            <div class="verdicts" aria-label="整场判断">
+              <div><span id="source-label-title">论文整场标签</span><strong id="source-label-value">—</strong></div>
+              <div><span>模型整场判断</span><strong id="disposition">—</strong></div>
+            </div>
+            <p class="scope-note small">标签只对应整场。单凭这一枪的轨迹，无法确认这一枪是否开了自瞄。</p>
+            <section class="review-guide" aria-labelledby="review-guide-title">
+              <h3 id="review-guide-title">为什么会提示复核？</h3>
+              <p id="model-explanation" class="small" aria-live="polite"></p>
+              <div id="window-reasons" class="window-reasons small"></div>
+              <details open>
+                <summary>哪些动作像自瞄？</summary>
+                <ul class="small">
+                  <li><strong>突然转向并对准目标。</strong> 曲线上是短时间内的大幅变化。还要在视频里看准星落点和目标是否可见，才能和普通甩枪区分。</li>
+                  <li><strong>快速来回修正。</strong> 水平或垂直曲线可能短时间反复折返。压枪、跟丢后补枪也会出现折返，要结合开火时刻看。</li>
+                  <li><strong>连续贴着目标换向。</strong> 要用实际画面或目标位置检查准星和目标是否同步。这份视角数据只记录玩家怎么转动。</li>
+                </ul>
+                <a class="small" href="https://xguardian-anti-cheat.github.io/" target="_blank" rel="noopener noreferrer">看作者实录 · Case A 快速回转、Case C 开火前后折返</a>
+              </details>
+            </section>
+            <div class="panel-head replay-header">
+              <div><p class="replay-source" id="replay-source">等待数据</p><h2 id="replay-title">等待回放</h2></div>
+              <div class="review-actions"><button id="case-experiment" type="button">用本案场景做真人对照</button><button id="play" class="control">播放</button></div>
+            </div>
+            <div id="windows" class="windows" aria-label="选择击杀"></div>
+            <div id="quality" class="quality" role="status" hidden></div>
+            <div id="charts" hidden>
+              <figure class="chart-frame angles-frame">
+                <figcaption class="angle-legend">
+                  <span><i class="legend-dot event"></i>击杀 0 ms</span><span><i class="legend-dot fire"></i>开火</span>
+                  <span class="muted">角度相对于片段起点</span>
+                </figcaption>
+                <h3 class="angle-title">向左／右转了多少度 <span>右 + · 左 −</span></h3>
+                <canvas id="horizontal-angle" role="img" aria-label="水平转动角度，右正左负"></canvas>
+                <h3 class="angle-title">向上／下转了多少度 <span>上 + · 下 −</span></h3>
+                <canvas id="vertical-angle" role="img" aria-label="垂直转动角度，上正下负"></canvas>
+              </figure>
+              <div class="scrub"><input type="range" id="scrubber" min="0" max="95" value="63" aria-label="回放时刻"><output id="frame-info" for="scrubber"></output></div>
+              <div id="fire-times" class="fire-times small" aria-label="开火时刻"></div>
+              <div id="observations" class="observations" aria-label="片段观察"></div>
+            </div>
+          </section>
+          <details id="label-comparison" class="panel technical comparison" hidden>
+            <summary>正常与作弊场次对照</summary>
+            <div class="technical-body">
+              <p id="comparison-match" class="small muted"></p>
+              <p class="small muted">左边跟随当前所选的击杀。右边优先选同场且论文标签相反的片段，找不到时用另一场对照片段。两段各自以击杀为 0 ms。</p>
+              <div class="compare-grid">
+                <section class="chart-frame">
+                  <h3 id="comparison-normal-title">当前片段</h3><p id="comparison-normal-note" class="small muted"></p>
+                  <canvas id="comparison-normal-x" role="img" aria-label="正常标签场次水平转动"></canvas>
+                  <canvas id="comparison-normal-y" role="img" aria-label="正常标签场次垂直转动"></canvas>
+                </section>
+                <section class="chart-frame">
+                  <h3 id="comparison-positive-title">对照片段</h3><p id="comparison-positive-note" class="small muted"></p>
+                  <canvas id="comparison-positive-x" role="img" aria-label="作弊标签场次水平转动"></canvas>
+                  <canvas id="comparison-positive-y" role="img" aria-label="作弊标签场次垂直转动"></canvas>
+                </section>
+              </div>
+              <div class="scrub compare-scrub"><input type="range" id="comparison-time" min="0" max="95" value="63" aria-label="两段实录对照时间"><output id="comparison-clock" for="comparison-time">0 ms</output></div>
+              <p id="comparison-caption" class="small muted"></p>
+              <div id="comparison-values" class="table-scroll"></div>
+              <div id="comparison-reference" class="analysis-step"></div>
+              <div class="verified-example">
+                <h3>作者标注的自瞄实录 · XGuardian Case A</h3>
+                <p class="small muted">作者指出，约 0:06 玩家快速回转约 180° 并对准身后目标。看回放时同时看转向、准星落点和目标可见性。上面两段只有视角与开火数据，右侧片段的自瞄启用状态未知。</p>
+                <p class="small"><a href="https://www.youtube.com/watch?v=Mg_QsZdhQ9Y&amp;t=6s" target="_blank" rel="noopener noreferrer">从 0:06 看原始视频</a> · <a href="https://xguardian-anti-cheat.github.io/" target="_blank" rel="noopener noreferrer">作者的逐段解释</a></p>
+              </div>
+            </div>
+          </details>
+          <details id="technical" class="panel technical">
+            <summary>展开技术细节</summary>
+            <div class="technical-body">
+              <p class="muted small" id="window-meta"></p>
+              <div class="analysis-step">
+                <h3>1. 从视角到测量值</h3>
+                <p class="small muted">两次采样间转了多少度，除以间隔秒数，就是角速度（°/s）。速度再差分得到角加速度（°/s²）。RMS 是先平方、取均值，再开平方的幅度，单位与原量相同。</p>
+              </div>
+              <div id="technical-charts">
+                <div class="chart-frame"><h3>二维视角轨迹 <span>角度 / °</span></h3><canvas id="trajectory" role="img" aria-label="相对瞄准轨迹"></canvas></div>
+                <div class="chart-frame timeseries"><div class="chart-header"><h3>运动时间序列</h3><select id="channel" aria-label="运动曲线"><option value="speed">合速度 · °/s</option><option value="vx">水平速度 · °/s</option><option value="vy">垂直速度 · °/s</option><option value="ax">水平加速度 · °/s²</option><option value="ay">垂直加速度 · °/s²</option><option value="turn">方向变化率 · °/s</option></select></div><canvas id="timeline" role="img" aria-label="运动特征时间序列"></canvas></div>
+              </div>
+              <div class="analysis-step">
+                <h3>2. 和训练数据比较，再计算贡献</h3>
+                <p class="small muted">用本窗口的测量值减训练集均值，再除以训练集标准差。训练基准来自玩家单场的窗口均值。标准化后的差异乘模型权重，再除以本场有效窗口数。</p>
+                <p class="small">例如 +0.549 表示给整场模型原始分（logit）加 0.549。这个数没有物理单位，百分比和角速度在别处单独标出。</p>
+              </div>
+              <div id="evidence-list" class="evidence-list"></div>
+              <div class="analysis-step">
+                <h3>3. 从窗口贡献到整场判断</h3>
+                <p id="score-breakdown" class="small"></p>
+                <div class="technical-score"><strong id="risk-score"></strong><p class="muted small" id="threshold-info"></p></div>
+                <p class="muted small" id="coverage"></p>
+              </div>
+            </div>
+          </details>
+          <details class="panel review-panel technical">
+            <summary>人工复核记录 <span class="muted small" id="save-status" role="status">本机保存</span></summary>
+            <form id="review-form">
+              <select id="decision" aria-label="复核意见"><option value="pending">待复核</option><option value="monitor">继续观察</option><option value="close">证据不足，关闭案件</option><option value="escalate">转交二次复核</option></select>
+              <textarea id="notes" aria-label="复核备注" placeholder="记录关键时刻和可能的误报解释" maxlength="1500" rows="2"></textarea>
+              <button class="control" type="submit">保存记录</button>
+            </form>
+          </details>
+        </div>
+      </div>
+    </section>
+    <section id="human-view" aria-labelledby="human-title" hidden>
+      <div class="intro">
+        <div><h1 id="human-title">同场景瞄准对照</h1><p class="subtitle">分别由程序和你控制准星，比较同一目标动作下的表现。</p></div>
+      </div>
+      <div class="aim-modes" role="group" aria-label="瞄准任务">
+        <button type="button" id="tracking-mode" aria-controls="tracking-task" aria-pressed="true">移动目标跟枪</button>
+        <button type="button" id="click-mode" aria-controls="click-task" aria-pressed="false">单次点靶</button>
+      </div>
+      <div id="tracking-task">
+        <section class="panel capture-panel" aria-labelledby="tracking-title">
+          <div class="panel-head">
+            <div><h2 id="tracking-title">第一人称跟枪</h2><p id="scenario-origin" class="small muted">通用场景</p></div>
+            <label class="field">视角控制 <select id="tracking-input"><option value="lock">锁定鼠标</option><option value="drag">按住拖动</option></select></label>
+          </div>
+          <p class="capture-footer small muted"><strong>浏览器生成的对照场景。</strong> 两轮从相同视角开始，目标出场和移动完全相同。程序基线直接读取浏览器设定的目标位置；CS2 处理后实录缺少目标位置，无法重建原战斗。</p>
+          <div class="tracking-arena">
+            <canvas id="tracking-world" aria-label="第一人称移动目标练习区域"></canvas>
+            <div class="tracking-start" id="tracking-actions"><button type="button" class="control" id="tracking-auto">看自动瞄准</button><button type="button" id="tracking-start">我来瞄准</button></div>
+          </div>
+          <progress id="tracking-progress" value="0" max="12" aria-label="12 秒实验的播放进度"></progress>
+          <p id="tracking-readout" class="capture-footer small">实验进度 0.0 / 12 秒 · 准星偏差 — · 移动目标连续跟住 —</p>
+          <p id="tracking-status" class="capture-footer small muted" role="status">目标出现后，跟住红色目标。两轮均为 12 秒，无需开火。</p>
+        </section>
+        <section class="panel tracking-results" id="tracking-results" aria-labelledby="tracking-result-title" hidden>
+          <div class="panel-head"><h2 id="tracking-result-title">同场景测量结果</h2><label class="field">回放 <select id="tracking-result-mode"><option value="auto">自动瞄准</option><option value="human">真人瞄准</option></select></label></div>
+          <p class="capture-footer small muted" id="tracking-summary"></p>
+          <div class="table-scroll" id="tracking-metrics"></div>
+          <p class="capture-footer small muted">首次跟上时间从目标出现起算，单位是毫秒。中位偏差是目标出现后，准星到目标的角距离的中间值，单位是度。目标内占比是偏差不超过 2.5° 的采样点数除以目标出现后的总采样数。</p>
+          <p class="capture-footer small muted">最长连续跟随只累计目标角速度至少 5°/s、且前后两帧准星偏差都不超过 2.5° 的相邻采样间隔。任一条件不满足时重新计时。这是本实验的计量口径。</p>
+          <figure class="chart-frame tracking-chart">
+            <figcaption><span class="positive">目标水平角</span> <span class="negative">当前回放的水平视角</span><span class="tracking-error-label">准星偏差</span><span>黄线是目标出现，虚线是换向</span></figcaption>
+            <canvas id="tracking-traces" role="img" aria-label="目标和玩家水平角对比，以及准星误差曲线"></canvas>
+            <div class="scrub"><input type="range" id="tracking-scrub" min="0" max="768" value="0" aria-label="回放跟枪时刻"><output id="tracking-frame" for="tracking-scrub"></output></div>
+          </figure>
+          <p class="capture-footer small muted">进入目标的 2.5° 范围并持续至少 150 ms，记为重新跟上。每次换向后观察至多 1.75 秒。点击换向记录定位时间。</p>
+          <div class="tracking-turns" id="tracking-turns"></div>
+          <p class="capture-footer small muted">自动组是浏览器内的固定规则基线，目标出现后等 125 ms，每次采样把视角往目标转过剩余角差的 35%。这组结果只描述这一场景的两轮表现。</p>
+        </section>
+      </div>
+      <div id="click-task" hidden>
+      <section class="panel capture-panel">
+        <div class="panel-head"><h2>鼠标采样区</h2><span class="pill">浏览器实测</span></div>
+        <p id="capture-status" class="capture-status" role="status">用鼠标点击中央的起点，等目标出现后移动鼠标并点击它。</p>
+        <div id="capture-pad" class="capture-pad">
+          <button id="capture-target" type="button" class="capture-target" aria-label="开始鼠标采样">起点</button>
+        </div>
+        <p class="capture-footer small muted">轨迹仅留在当前页面。点击前约 1 秒、点击后 0.5 秒，按 64 Hz 对齐。</p>
+      </section>
+      <section id="click-result" class="panel capture-panel click-result" hidden>
+        <div class="panel-head"><h2>你的鼠标轨迹</h2><span class="pill">真人采样</span></div>
+        <p id="human-summary" class="capture-footer small muted"></p>
+        <canvas id="human-chart" role="img" aria-label="你采样的鼠标轨迹和相对速度"></canvas>
+      </section>
+      </div>
+    </section>
+    <section id="eval-view" aria-labelledby="eval-title" hidden>
+      <div class="intro"><div><p class="eyebrow">OFFLINE EVALUATION</p><h1 id="eval-title">检测评估</h1><p class="subtitle">按比赛切分数据，在验证集 5% 误报率预算下确定复核阈值。</p></div></div>
+      <div id="partition-list" class="partitions"></div>
+      <div class="evaluation-grid">
+        <section class="panel eval-table"><div class="panel-head"><h2>测试集消融</h2></div><div id="metric-table" class="table-scroll"></div><p id="split-details" class="muted small"></p></section>
+        <section class="panel pr-panel"><div class="panel-head"><h2>精确率–召回率</h2></div><canvas id="pr-chart" role="img" aria-label="三个基线的测试集精确率召回率曲线"></canvas><p id="pr-legend" class="chart-legend"></p></section>
+        <section class="panel eval-table"><div class="panel-head"><h2>正常样本误报切片</h2></div><div id="cohort-table" class="table-scroll"></div></section>
+        <section class="panel prevalence"><div class="panel-head"><h2>复核负载估算</h2></div><label class="field">假设作弊率 <output id="base-value">2.0%</output><input id="prevalence" aria-label="假设作弊率" type="range" min="0.1" max="20" step="0.1" value="2"></label><p class="subtitle" id="load-estimate"></p><p class="muted small">独立情景假设 · TPR 90% · FPR 4.1% · 10,000 名玩家</p></section>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
